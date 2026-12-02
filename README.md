@@ -6,7 +6,7 @@ Shows the battery level of your wireless peripherals right on the Windows 11 tas
 🖱 74%   🎮 86%   🎧 60%
 ```
 
-Hover for model names, right-click to choose which devices are shown.
+Right-click for the device list with model names, and to choose which devices are shown.
 
 No installer, no runtime to download, no third-party libraries: it is a few C# files compiled with the
 C# compiler that already ships with Windows (.NET Framework 4.x).

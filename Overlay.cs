@@ -48,11 +48,9 @@ class Overlay : Form
     readonly System.Windows.Forms.Timer btTimer = new System.Windows.Forms.Timer();     // Bluetooth properties, every 15 s
     readonly System.Windows.Forms.Timer placeTimer = new System.Windows.Forms.Timer();  // position / z-order, every 1 s
     readonly ContextMenuStrip menu = new ContextMenuStrip();
-    readonly ToolTip tip = new ToolTip();
     readonly WinEventProc fgProc;
     IntPtr fgHook;
     BatteryInfo mouse;            // last successful mouse reading
-    DateTime mouseOk;
     bool mouseStale = true;
     string mouseError;
     List<BatteryInfo> bt = new List<BatteryInfo>();
@@ -208,7 +206,7 @@ class Overlay : Form
         RunAsync(ref mouseBusy, () => HidPP.Query(null), info =>
         {
             mouseBusy = 0;
-            if (info != null && info.Percent >= 0) { mouse = info; mouseOk = DateTime.Now; mouseStale = false; mouseError = null; }
+            if (info != null && info.Percent >= 0) { mouse = info; mouseStale = false; mouseError = null; }
             else { mouseStale = true; mouseError = info != null ? info.Error : "ошибка опроса"; }
             Changed();
         });
@@ -226,18 +224,6 @@ class Overlay : Form
 
     void Changed()
     {
-        var lines = new List<string>();
-        bool mouseShown = !settings.IsHidden(MouseKey);
-        if (mouseShown && mouse != null)
-        {
-            string line = (mouse.Name ?? "Мышь Logitech") + ": " + mouse.Percent + "%" + (mouse.Charging ? ", заряжается" : "");
-            if (mouseStale) line += " (в " + mouseOk.ToString("HH:mm") + ", сейчас не отвечает)";
-            lines.Add(line);
-        }
-        else if (mouseShown && mouseError != null) lines.Add("Мышь: " + mouseError);
-        foreach (var d in bt) if (!settings.IsHidden(d.Key)) lines.Add(d.Name + ": " + d.Percent + "%");
-        if (lines.Count == 0) lines.Add("Все устройства скрыты (правый клик — выбрать)");
-        tip.SetToolTip(this, string.Join("\n", lines));
         renderedKey = null;
         Place();
     }
