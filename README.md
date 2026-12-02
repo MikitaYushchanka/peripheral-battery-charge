@@ -1,4 +1,4 @@
-# PeripheralBatteryCharge
+# Battery level of peripheral devices
 
 Shows the battery level of your wireless peripherals right on the Windows 11 taskbar, next to the tray:
 
