@@ -11,6 +11,10 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32.SafeHandles;
 
+// Load every P/Invoke DLL (hid.dll, setupapi.dll, ...) from System32 only, never from the exe's folder:
+// hid.dll is not a KnownDLL, so otherwise a planted hid.dll next to the exe would be loaded.
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+
 static class Hid
 {
     const uint DIGCF_PRESENT = 0x02, DIGCF_DEVICEINTERFACE = 0x10;
@@ -57,6 +61,7 @@ static class Hid
             for (int i = 0; SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref g, i, ref did); i++)
             {
                 int req; SetupDiGetDeviceInterfaceDetail(set, ref did, IntPtr.Zero, 0, out req, IntPtr.Zero);
+                if (req < 8 || req > 64 * 1024) continue; // cbSize + at least one char; sanity upper bound
                 IntPtr buf = Marshal.AllocHGlobal(req);
                 try
                 {
@@ -172,12 +177,12 @@ static class HidPP
         if ((fi = FeatureIndex(h, len, dev, 0x1004)) > 0) // Unified Battery: GetStatus = func 1
         {
             var r = Call(h, len, dev, (byte)fi, 1);
-            if (r != null) return new BatteryInfo { Percent = r[0], Charging = r[2] == 1 || r[2] == 2, Source = "0x1004", DeviceIndex = dev };
+            if (r != null && r[0] <= 100) return new BatteryInfo { Percent = r[0], Charging = r[2] == 1 || r[2] == 2, Source = "0x1004", DeviceIndex = dev };
         }
         if ((fi = FeatureIndex(h, len, dev, 0x1000)) > 0) // Battery Level Status: func 0
         {
             var r = Call(h, len, dev, (byte)fi, 0);
-            if (r != null) return new BatteryInfo { Percent = r[0], Charging = r[2] >= 1 && r[2] <= 3, Source = "0x1000", DeviceIndex = dev };
+            if (r != null && r[0] <= 100) return new BatteryInfo { Percent = r[0], Charging = r[2] >= 1 && r[2] <= 3, Source = "0x1000", DeviceIndex = dev };
         }
         if ((fi = FeatureIndex(h, len, dev, 0x1001)) > 0) // Battery Voltage: func 0
         {
@@ -205,7 +210,7 @@ static class HidPP
         while (bytes.Count < total)
         {
             var part = Call(h, len, dev, (byte)fi, 1, (byte)bytes.Count);
-            if (part == null) break;
+            if (part == null || part.Length == 0) break; // no progress possible: stop instead of looping forever
             int take = Math.Min(part.Length, total - bytes.Count);
             for (int i = 0; i < take; i++) bytes.Add(part[i]);
         }
@@ -224,6 +229,8 @@ static class HidPP
             {
                 if (h == null) continue;
                 if (caps.UsagePage != 0xFF00 || caps.Usage != 0x0002) continue; // HID++ long-report collection
+                // HID++ long reports are 20 bytes; anything shorter than a header + 3 params is not a real receiver.
+                if (caps.OutputReportByteLength < 7 || caps.InputReportByteLength < 7 || caps.OutputReportByteLength > 64) continue;
                 if (log != null) log("HID++ interface: " + path + " (out " + caps.OutputReportByteLength + ")");
                 lastErr = "mouse did not answer (asleep or off?)";
                 for (byte dev = 1; dev <= 6; dev++)
