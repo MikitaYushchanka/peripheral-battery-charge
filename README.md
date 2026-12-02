@@ -78,6 +78,10 @@ $s.TargetPath = "$PWD\PeripheralBatteryCharge.exe"; $s.WorkingDirectory = "$PWD"
 | `Settings.cs` | Hidden-devices list (`settings.txt`) |
 | `build.ps1`, `make-icon.ps1`, `app.ico` | Build script, icon generator, icon |
 
+## Note
+
+Written with the help of an AI assistant (Claude); tested on my own hardware.
+
 ## Status
 
 A small personal project, provided as is. It works on my machine; issues and pull requests may go unanswered.
