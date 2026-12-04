@@ -228,15 +228,15 @@ class Overlay : Form
         if (mouse != null || mouseError != null || settings.IsHidden(MouseKey))
         {
             string name = mouse != null && mouse.Name != null ? mouse.Name
-                : settings.IsHidden(MouseKey) ? settings.Hidden[MouseKey] : "Мышь Logitech";
+                : settings.IsHidden(MouseKey) ? settings.Hidden[MouseKey] : L.LogitechMouse;
             AddDeviceItem(MouseKey, name, mouse != null ? mouse.Percent + "%" : null);
             any = true;
         }
         foreach (var d in bt) { AddDeviceItem(d.Key, d.Name, d.Percent + "%"); any = true; }
-        if (!any) menu.Items.Add(new ToolStripMenuItem("Устройства не найдены") { Enabled = false });
+        if (!any) menu.Items.Add(new ToolStripMenuItem(L.NoDevices) { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Обновить", null, (s, e) => PollAll());
-        menu.Items.Add("Выход", null, (s, e) => Close());
+        menu.Items.Add(L.Refresh, null, (s, e) => PollAll());
+        menu.Items.Add(L.Exit, null, (s, e) => Close());
     }
 
     void AddDeviceItem(string key, string name, string percent)
@@ -262,7 +262,7 @@ class Overlay : Form
         {
             mouseBusy = 0;
             if (info != null && info.Percent >= 0) { mouse = info; mouseStale = false; mouseError = null; }
-            else { mouseStale = true; mouseError = info != null ? info.Error : "ошибка опроса"; }
+            else { mouseStale = true; mouseError = info != null ? info.Error : L.PollError; }
             Changed();
         });
     }

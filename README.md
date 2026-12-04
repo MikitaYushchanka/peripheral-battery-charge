@@ -35,6 +35,7 @@ it cannot be shown.
 - Right-click menu: a checkable list of devices (unchecked = not shown; the Logitech mouse is then not polled
   at all), *Refresh*, *Exit*. The choice is saved to `settings.txt` next to the exe.
 - Double-click the label to refresh now.
+- Menu language follows the Windows display language: Russian or English.
 
 ## Build
 
@@ -77,7 +78,9 @@ $s.TargetPath = "$PWD\PeripheralBatteryCharge.exe"; $s.WorkingDirectory = "$PWD"
 | `Bluetooth.cs` | Bluetooth battery / connection / category from Windows device properties |
 | `Overlay.cs` | Taskbar label, menu, polling, device-change notifications |
 | `Settings.cs` | Hidden-devices list (`settings.txt`) |
+| `Strings.cs` | UI strings (Russian / English) |
 | `build.ps1`, `make-icon.ps1`, `app.ico` | Build script, icon generator, icon |
+| `release.ps1` | Packs a release zip + SHA-256 into `release\v<version>`; refuses an already packed version |
 | `app.manifest` | Windows 10/11 compatibility (needed for the taskbar label) and per-monitor DPI awareness |
 
 ## Note

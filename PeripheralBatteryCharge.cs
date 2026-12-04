@@ -15,6 +15,14 @@ using Microsoft.Win32.SafeHandles;
 // hid.dll is not a KnownDLL, so otherwise a planted hid.dll next to the exe would be loaded.
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
+// Version: bump for every release (release.ps1 reads AssemblyInformationalVersion and refuses an existing one).
+[assembly: System.Reflection.AssemblyTitle("PeripheralBatteryCharge")]
+[assembly: System.Reflection.AssemblyProduct("PeripheralBatteryCharge")]
+[assembly: System.Reflection.AssemblyDescription("Battery level of peripheral devices on the Windows taskbar")]
+[assembly: System.Reflection.AssemblyVersion("1.0.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.2.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.0.2")]
+
 static class Hid
 {
     const uint DIGCF_PRESENT = 0x02, DIGCF_DEVICEINTERFACE = 0x10;
