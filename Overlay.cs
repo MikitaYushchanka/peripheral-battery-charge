@@ -1,5 +1,9 @@
 ﻿// Small transparent label "<mouse> 74%  <gamepad> 86%" drawn on the taskbar, just left of the tray area.
-// It is a normal topmost window of this program; nothing is injected into Explorer.
+//
+// The label is a child window of the taskbar (Shell_TrayWnd), so it is always drawn as part of the taskbar,
+// including when Windows raises the taskbar above everything while a tray flyout (sound, network, ...) is open.
+// A plain topmost window cannot do that. Nothing is injected into Explorer: the window belongs to this process,
+// only its parent is the taskbar. The Form itself stays hidden and only receives messages / owns the menu.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -12,10 +16,13 @@ using Microsoft.Win32;
 class Overlay : Form
 {
     // ---- Win32 ----
-    const int WS_EX_LAYERED = 0x80000, WS_EX_TOOLWINDOW = 0x80, WS_EX_TOPMOST = 0x8, WS_EX_NOACTIVATE = 0x08000000;
-    const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOACTIVATE = 0x10;
+    const int WS_CHILD = 0x40000000, WS_CLIPSIBLINGS = 0x04000000;
+    const int WS_EX_LAYERED = 0x80000, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
+    const int CS_DBLCLKS = 0x8;
+    const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40;
     const uint EVENT_SYSTEM_FOREGROUND = 3, WINEVENT_OUTOFCONTEXT = 0;
-    static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+    const uint GW_CHILD = 5;
+    static readonly IntPtr HWND_TOP = IntPtr.Zero;
 
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
@@ -26,13 +33,17 @@ class Overlay : Form
     [DllImport("user32.dll")] static extern IntPtr FindWindow(string cls, string name);
     [DllImport("user32.dll")] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string name);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
-    [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr h, IntPtr dst, ref POINT pDst, ref SIZE size, IntPtr src, ref POINT pSrc, int key, ref BLENDFUNCTION blend, int flags);
+    [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr h, IntPtr dst, IntPtr pDst, ref SIZE size, IntPtr src, ref POINT pSrc, int key, ref BLENDFUNCTION blend, int flags);
     [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc proc, uint pid, uint tid, uint flags);
     [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr h);
     [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
@@ -43,13 +54,47 @@ class Overlay : Form
 
     class Segment { public string Glyph, Text; public bool Dim; }
 
+    // The label itself: a layered child window of the taskbar. Mouse input is forwarded to the Overlay.
+    class Label : NativeWindow
+    {
+        const int WM_MOUSEACTIVATE = 0x21, MA_NOACTIVATE = 3, WM_RBUTTONUP = 0x205, WM_LBUTTONDBLCLK = 0x203;
+        readonly Overlay owner;
+        public Label(Overlay owner) { this.owner = owner; }
+
+        public void Create(IntPtr taskbar)
+        {
+            var cp = new CreateParams
+            {
+                Parent = taskbar,
+                Style = WS_CHILD | WS_CLIPSIBLINGS,
+                ExStyle = WS_EX_LAYERED | WS_EX_NOACTIVATE,
+                ClassStyle = CS_DBLCLKS,
+                X = 0, Y = 0, Width = 1, Height = 1,
+            };
+            CreateHandle(cp);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            switch (m.Msg)
+            {
+                case WM_MOUSEACTIVATE: m.Result = new IntPtr(MA_NOACTIVATE); return; // never take focus from the taskbar
+                case WM_RBUTTONUP: owner.ShowMenu(); return;
+                case WM_LBUTTONDBLCLK: owner.PollAll(); return;
+            }
+            base.WndProc(ref m);
+        }
+    }
+
     // ---- state ----
     readonly System.Windows.Forms.Timer mouseTimer = new System.Windows.Forms.Timer();  // Logitech HID++, every 5 min
     readonly System.Windows.Forms.Timer btTimer = new System.Windows.Forms.Timer();     // Bluetooth properties, every 15 s
-    readonly System.Windows.Forms.Timer placeTimer = new System.Windows.Forms.Timer();  // position / z-order, every 1 s
+    readonly System.Windows.Forms.Timer placeTimer = new System.Windows.Forms.Timer();  // position / taskbar restart, every 1 s
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly WinEventProc fgProc;
+    readonly Label label;
     IntPtr fgHook;
+    bool initialized;
     BatteryInfo mouse;            // last successful mouse reading
     bool mouseStale = true;
     string mouseError;
@@ -66,6 +111,7 @@ class Overlay : Form
         StartPosition = FormStartPosition.Manual;
         Location = new Point(-10000, -10000);
         Size = new Size(1, 1);
+        label = new Label(this);
 
         BuildMenu();
         menu.Opening += (s, e) => BuildMenu();
@@ -84,9 +130,20 @@ class Overlay : Form
 
     protected override CreateParams CreateParams
     {
-        get { var cp = base.CreateParams; cp.ExStyle |= WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE; return cp; }
+        get { var cp = base.CreateParams; cp.ExStyle |= WS_EX_TOOLWINDOW; return cp; }
     }
-    protected override bool ShowWithoutActivation { get { return true; } }
+
+    // The form is only a message window: never show it, initialise on the first Show() from Application.Run.
+    protected override void SetVisibleCore(bool value)
+    {
+        if (!initialized)
+        {
+            initialized = true;
+            if (!IsHandleCreated) CreateHandle();
+            Init();
+        }
+        base.SetVisibleCore(false);
+    }
 
     // ---- instant reaction to device connect / disconnect ----
     // Windows sends WM_DEVICECHANGE when devices appear or disappear; we additionally subscribe to HID
@@ -114,9 +171,8 @@ class Overlay : Form
         base.WndProc(ref m);
     }
 
-    protected override void OnLoad(EventArgs e)
+    void Init()
     {
-        base.OnLoad(e);
         Guid hid; HidD_GetHidGuid(out hid);
         var filter = new DEV_BROADCAST_DEVICEINTERFACE { DeviceType = 5 /* DBT_DEVTYP_DEVICEINTERFACE */, ClassGuid = hid };
         filter.Size = Marshal.SizeOf(filter);
@@ -132,25 +188,24 @@ class Overlay : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        placeTimer.Stop();
         if (fgHook != IntPtr.Zero) UnhookWinEvent(fgHook);
         if (devNotify != IntPtr.Zero) UnregisterDeviceNotification(devNotify);
         SystemEvents.UserPreferenceChanged -= OnPrefsChanged;
         SystemEvents.DisplaySettingsChanged -= OnPrefsChanged;
+        if (label.Handle != IntPtr.Zero) label.DestroyHandle(); // remove our child window from the taskbar
         base.OnFormClosed(e);
     }
 
     void OnPrefsChanged(object s, EventArgs e) { renderedKey = null; Place(); }
 
-    protected override void OnMouseUp(MouseEventArgs e)
+    void ShowMenu()
     {
-        base.OnMouseUp(e);
-        if (e.Button == MouseButtons.Right) { SetForegroundWindow(Handle); menu.Show(Cursor.Position); }
+        SetForegroundWindow(Handle); // so the menu closes when clicking elsewhere
+        menu.Show(Cursor.Position);
     }
-    protected override void OnMouseDoubleClick(MouseEventArgs e)
-    {
-        base.OnMouseDoubleClick(e);
-        if (e.Button == MouseButtons.Left) { PollMouse(); PollBluetooth(); }
-    }
+
+    void PollAll() { PollMouse(); PollBluetooth(); }
 
     // ---- polling (background threads) ----
     void RunAsync<T>(ref int busy, Func<T> work, Action<T> done)
@@ -180,7 +235,7 @@ class Overlay : Form
         foreach (var d in bt) { AddDeviceItem(d.Key, d.Name, d.Percent + "%"); any = true; }
         if (!any) menu.Items.Add(new ToolStripMenuItem("Устройства не найдены") { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Обновить", null, (s, e) => { PollMouse(); PollBluetooth(); });
+        menu.Items.Add("Обновить", null, (s, e) => PollAll());
         menu.Items.Add("Выход", null, (s, e) => Close());
     }
 
@@ -267,31 +322,39 @@ class Overlay : Form
         IntPtr tray = FindWindowEx(tb, IntPtr.Zero, "TrayNotifyWnd", null);
         if (tray == IntPtr.Zero || !GetWindowRect(tray, out n)) { HideLabel(); return; }
 
-        var screen = Screen.FromHandle(tb).Bounds;
+        // (Re)create the label under the current taskbar (Explorer restarts give a new taskbar window).
+        if (label.Handle == IntPtr.Zero || !IsWindow(label.Handle) || GetParent(label.Handle) != tb)
+        {
+            if (label.Handle != IntPtr.Zero) label.DestroyHandle();
+            label.Create(tb);
+            renderedKey = null;
+        }
+
         bool horizontal = (r.R - r.L) > (r.B - r.T);
-        bool autoHidden = r.T >= screen.Bottom - 4 || r.B <= screen.Top + 4;
-        if (!horizontal || autoHidden || FullscreenAppActive()) { HideLabel(); return; }
+        if (!horizontal || FullscreenAppActive()) { HideLabel(); return; }
 
         float scale = GetDpiForWindow(tb) / 96f;
         bool light = LightTaskbar();
         var segs = Segments();
         int height = r.B - r.T;
+        int trayX = n.L - r.L; // tray's left edge in taskbar coordinates
         var key = new System.Text.StringBuilder();
         foreach (var s in segs) key.Append(s.Glyph).Append(s.Text).Append(s.Dim).Append('|');
-        key.Append(light).Append('|').Append(scale).Append('|').Append(n.L).Append('|').Append(r.T).Append('|').Append(height);
+        key.Append(light).Append('|').Append(scale).Append('|').Append(trayX).Append('|').Append(height);
 
         if (key.ToString() != renderedKey)
         {
-            Render(segs, light, scale, n.L, r.T, height);
+            Render(segs, light, scale, trayX, height);
             renderedKey = key.ToString();
         }
-        if (!Visible) ShowWindow(Handle, 4 /* SW_SHOWNOACTIVATE */);
-        SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        else if (GetWindow(tb, GW_CHILD) != label.Handle)
+            SetWindowPos(label.Handle, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); // stay above the taskbar's own content
+        if (!IsWindowVisible(label.Handle)) ShowWindow(label.Handle, 8 /* SW_SHOWNA */);
     }
 
     void HideLabel()
     {
-        if (Visible) ShowWindow(Handle, 0 /* SW_HIDE */);
+        if (label.Handle != IntPtr.Zero && IsWindowVisible(label.Handle)) ShowWindow(label.Handle, 0 /* SW_HIDE */);
     }
 
     static Font PickFont(string[] names, float px)
@@ -305,7 +368,7 @@ class Overlay : Form
         return new Font(FontFamily.GenericSansSerif, px, FontStyle.Regular, GraphicsUnit.Pixel);
     }
 
-    void Render(List<Segment> segs, bool light, float scale, int trayLeft, int top, int height)
+    void Render(List<Segment> segs, bool light, float scale, int trayX, int height)
     {
         using (var iconFont = PickFont(new[] { "Segoe Fluent Icons", "Segoe MDL2 Assets" }, 14f * scale))
         using (var textFont = PickFont(new[] { "Segoe UI Variable Text", "Segoe UI" }, 12f * scale))
@@ -342,12 +405,14 @@ class Overlay : Form
                         x += ts[i].Width + between;
                     }
                 }
-                PushBitmap(bmp, new POINT { X = trayLeft - width, Y = top });
+                // position/size in taskbar coordinates, on top of the taskbar's other children, then the pixels
+                SetWindowPos(label.Handle, HWND_TOP, trayX - width, 0, width, height, SWP_NOACTIVATE);
+                PushBitmap(bmp);
             }
         }
     }
 
-    void PushBitmap(Bitmap bmp, POINT pos)
+    void PushBitmap(Bitmap bmp)
     {
         IntPtr screenDc = GetDC(IntPtr.Zero), memDc = CreateCompatibleDC(screenDc);
         IntPtr hBmp = bmp.GetHbitmap(Color.FromArgb(0)), old = SelectObject(memDc, hBmp);
@@ -356,7 +421,7 @@ class Overlay : Form
             var size = new SIZE { W = bmp.Width, H = bmp.Height };
             var src = new POINT();
             var blend = new BLENDFUNCTION { Op = 0, Flags = 0, Alpha = 255, Format = 1 /* AC_SRC_ALPHA */ };
-            UpdateLayeredWindow(Handle, screenDc, ref pos, ref size, memDc, ref src, 0, ref blend, 2 /* ULW_ALPHA */);
+            UpdateLayeredWindow(label.Handle, IntPtr.Zero, IntPtr.Zero /* keep position */, ref size, memDc, ref src, 0, ref blend, 2 /* ULW_ALPHA */);
         }
         finally
         {

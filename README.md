@@ -27,8 +27,9 @@ it cannot be shown.
 ## Features
 
 - Label drawn on the taskbar just left of the tray, in the system text colour (white on a dark taskbar,
-  black on a light one), DPI-aware.
-- Hidden automatically while a fullscreen app or game is running and when the taskbar is auto-hidden.
+  black on a light one), DPI-aware. It is part of the taskbar, so it stays visible while tray flyouts
+  (sound, network, notifications) are open and slides away with an auto-hidden taskbar.
+- Hidden automatically while a fullscreen app or game is running.
 - Bluetooth devices appear / disappear instantly on connect / disconnect.
 - Logitech mouse is polled every 5 minutes; if it is asleep, the last value is shown dimmed.
 - Right-click menu: a checkable list of devices (unchecked = not shown; the Logitech mouse is then not polled
@@ -62,8 +63,8 @@ $s.TargetPath = "$PWD\PeripheralBatteryCharge.exe"; $s.WorkingDirectory = "$PWD"
 ## What it does (and doesn't) touch
 
 - Runs as a normal user process: no drivers, no admin rights, no services.
-- Does not inject into games or Explorer and does not read or simulate input. The label is an ordinary
-  topmost window of this program.
+- Does not inject into games or Explorer and does not read or simulate input. The label is a window of
+  this program placed as a child of the taskbar window; no code runs inside Explorer.
 - Talks only to the Logitech receiver's vendor HID interface (the same requests Logitech G HUB sends).
   Bluetooth devices are not contacted at all — only Windows' device properties are read.
 - Writes nothing except `settings.txt` next to the exe.
@@ -77,6 +78,7 @@ $s.TargetPath = "$PWD\PeripheralBatteryCharge.exe"; $s.WorkingDirectory = "$PWD"
 | `Overlay.cs` | Taskbar label, menu, polling, device-change notifications |
 | `Settings.cs` | Hidden-devices list (`settings.txt`) |
 | `build.ps1`, `make-icon.ps1`, `app.ico` | Build script, icon generator, icon |
+| `app.manifest` | Windows 10/11 compatibility (needed for the taskbar label) and per-monitor DPI awareness |
 
 ## Note
 
